@@ -338,7 +338,7 @@ dev = [
 
 [[package]]
 name = "kicad-python"
-version = "0.9.0.dev0"
+version = "0.10.0.dev0"
 source = { editable = "../kicad-python" }
 dependencies = [
     { name = "jsonschema" },

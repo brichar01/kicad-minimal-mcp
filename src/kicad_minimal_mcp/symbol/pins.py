@@ -26,6 +26,9 @@ from kicad_minimal_mcp.parsing import (
 from kicad_minimal_mcp.results import Payload
 from kicad_minimal_mcp.units import PointMm, api_from_mm, mm_from_api
 
+#: KiCad's default pin name and number text size, 50 mil.
+DEFAULT_PIN_TEXT_SIZE_MM = 1.27
+
 
 @dataclass(frozen=True)
 class PinAlternateSpec:
@@ -136,12 +139,22 @@ def pin_from_spec(spec: PinSpec) -> SchematicPin:
         pin.electrical_type = spec.electrical_type
     if spec.shape is not None:
         pin.shape = spec.shape
+
+    # A new pin defaults to visible with KiCad's normal text size; an update only
+    # changes what the specification names.
+    creating = spec.id is None
     if spec.visible is not None:
         pin.visible = spec.visible
+    elif creating:
+        pin.visible = True
     if spec.name_text_size_mm is not None:
         pin.name_text_size = api_from_mm(spec.name_text_size_mm)
+    elif creating:
+        pin.name_text_size = api_from_mm(DEFAULT_PIN_TEXT_SIZE_MM)
     if spec.number_text_size_mm is not None:
         pin.number_text_size = api_from_mm(spec.number_text_size_mm)
+    elif creating:
+        pin.number_text_size = api_from_mm(DEFAULT_PIN_TEXT_SIZE_MM)
 
     alternates = [_alternate_from_spec(alternate) for alternate in spec.alternates]
     if alternates:

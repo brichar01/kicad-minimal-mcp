@@ -52,12 +52,13 @@ class McpServerHarness:
 async def _mcp_server(
     socket_url: str,
     socket: FakeKiCadSocket | None,
+    env: dict[str, str] | None = None,
 ) -> AsyncIterator[McpServerHarness]:
     """Start the MCP server over stdio with the supplied KiCad socket URL."""
     parameters = StdioServerParameters(
         command=sys.executable,
         args=["-c", "from kicad_minimal_mcp import main; main()"],
-        env={"KICAD_API_SOCKET": socket_url},
+        env={"KICAD_API_SOCKET": socket_url, **(env or {})},
         cwd=PROJECT_ROOT,
     )
 
@@ -68,16 +69,18 @@ async def _mcp_server(
 @asynccontextmanager
 async def mcp_server(
     socket: FakeKiCadSocket,
+    env: dict[str, str] | None = None,
 ) -> AsyncIterator[McpServerHarness]:
     """Start the MCP server connected to a fake KiCad socket."""
-    async with _mcp_server(socket.socket_url, socket) as harness:
+    async with _mcp_server(socket.socket_url, socket, env) as harness:
         yield harness
 
 
 @asynccontextmanager
 async def mcp_server_without_kicad(
     socket_url: str,
+    env: dict[str, str] | None = None,
 ) -> AsyncIterator[McpServerHarness]:
     """Start the MCP server pointed at a KiCad socket that does not exist."""
-    async with _mcp_server(socket_url, None) as harness:
+    async with _mcp_server(socket_url, None, env) as harness:
         yield harness

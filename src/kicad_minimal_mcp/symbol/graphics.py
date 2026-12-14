@@ -22,9 +22,11 @@ from kipy.geometry import (
     PolyLineNode,
     Vector2,
 )
+from kipy.proto.common.types.base_types_pb2 import GraphicFillType
 from kipy.proto.common.types.enums_pb2 import StrokeLineStyle
 from kipy.schematic_types import SchematicGraphicShape
 
+from kicad_minimal_mcp.enums import enum_converter
 from kicad_minimal_mcp.geometry import (
     GraphicAppearance,
     StrokeSpec,
@@ -177,6 +179,7 @@ class GraphicSpec(GraphicAppearance):
             shape=_parse_shape(shape, values, name),
             stroke=optional(values, "stroke", StrokeSpec.parse, name),
             filled=optional(values, "filled", boolean, name),
+            fill=optional(values, "fill", enum_converter(GraphicFillType), name),
             id=optional(values, "id", text, name),
             unit=optional(values, "unit", integer, name),
             body_style=optional(values, "body_style", integer, name),
@@ -249,6 +252,7 @@ def graphic_base_to_dict(item: SchematicGraphicShape) -> Payload:
         "shape": "unknown",
         "stroke": None,
         "filled": None,
+        "fill": None,
     }
 
     shape = item.shape
@@ -261,6 +265,7 @@ def graphic_base_to_dict(item: SchematicGraphicShape) -> Payload:
         "style": StrokeLineStyle.Name(attributes.stroke.style),
     }
     result["filled"] = attributes.fill.filled
+    result["fill"] = GraphicFillType.Name(attributes.fill.fill_type)
 
     return result
 

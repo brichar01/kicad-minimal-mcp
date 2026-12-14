@@ -1,10 +1,11 @@
 """Canonical names for the type filters the MCP tools accept.
 
 Each filter table stays with the module that owns it: document types with
-``documents``, footprint item types with ``footprint.items``, and symbol item
-types with ``symbol.items``. This module holds the normalisation they share, so
-``pcbnew``, ``KOT_PCB_PAD``, and ``pads`` all resolve the same way, and so does
-``DOCTYPE_SYMBOL`` against ``symbols``.
+``documents``, footprint item types with ``footprint.items``, symbol item types
+with ``symbol.items``, and schematic item types with ``schematic.items``. This
+module holds the normalisation they share, so ``pcbnew``, ``KOT_PCB_PAD``, and
+``pads`` all resolve the same way, and so does ``DOCTYPE_SYMBOL`` against
+``symbols``.
 """
 
 from __future__ import annotations
@@ -18,11 +19,20 @@ ALL_TYPES = "all"
 
 class Category(StrEnum):
     BITMAPS = "bitmaps"
+    BUS_ENTRIES = "bus_entries"
     FIELDS = "fields"
     GRAPHICS = "graphics"
+    GROUPS = "groups"
+    JUNCTIONS = "junctions"
+    LABELS = "labels"
+    LINES = "lines"
+    NO_CONNECTS = "no_connects"
     OTHER = "other"
     PADS = "pads"
     PINS = "pins"
+    RULE_AREAS = "rule_areas"
+    SHEETS = "sheets"
+    SYMBOLS = "symbols"
     TABLES = "tables"
     TEXTS = "texts"
     TEXT_BOXES = "text_boxes"

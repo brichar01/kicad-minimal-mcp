@@ -17,6 +17,7 @@ class Status(StrEnum):
     KICAD_ERROR = "kicad_error"
     KICAD_UNAVAILABLE = "kicad_unavailable"
     OK = "ok"
+    SCHEMATIC_UNAVAILABLE = "schematic_unavailable"
     SYMBOL_UNAVAILABLE = "symbol_unavailable"
 
 

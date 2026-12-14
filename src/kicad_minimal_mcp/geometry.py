@@ -8,6 +8,7 @@ from typing import Protocol
 
 from kipy.common_types import GraphicAttributes
 from kipy.geometry import PolygonWithHoles
+from kipy.proto.common.types.base_types_pb2 import GraphicFillType
 from kipy.proto.common.types.enums_pb2 import StrokeLineStyle
 
 from kicad_minimal_mcp.enums import enum_converter
@@ -44,6 +45,7 @@ class GraphicAppearance:
 
     stroke: StrokeSpec | None = None
     filled: bool | None = None
+    fill: GraphicFillType.ValueType | None = None
 
     def apply(self, attributes: GraphicAttributes) -> None:
         if self.stroke is not None:
@@ -52,7 +54,9 @@ class GraphicAppearance:
             if self.stroke.style is not None:
                 attributes.stroke.style = self.stroke.style
 
-        if self.filled is not None:
+        if self.fill is not None:
+            attributes.fill.fill_type = self.fill
+        elif self.filled is not None:
             attributes.fill.filled = self.filled
 
 

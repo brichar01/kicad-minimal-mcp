@@ -17,6 +17,21 @@ Usage::
         open-documents tests/test_harness/ipc_recordings/open_documents_footprint.bin \
         --document-type footprint
 
+    # Record a schematic read with the schematic editor open.  The MCP server
+    # has no schematic tools yet, so the ``schematic-*`` scenarios call kipy
+    # directly and record what the equivalent tools will send:
+    uv run python tests/test_harness/record_ipc_fixture.py \
+        schematic-symbols tests/test_harness/ipc_recordings/schematic_items_symbols.bin
+
+    # Schematic read by ID takes one or more --item-id values, and the export
+    # scenarios need an output path:
+    uv run python tests/test_harness/record_ipc_fixture.py \
+        schematic-items-by-id tests/test_harness/ipc_recordings/schematic_items_by_id.bin \
+        --item-id 0b4cfc72-c6ba-41bc-a8de-6b69c8bc6772
+    uv run python tests/test_harness/record_ipc_fixture.py \
+        schematic-export-pdf tests/test_harness/ipc_recordings/schematic_export_pdf.bin \
+        --export-path /tmp/kicad/fixtures/schematic.pdf
+
 Fixture format (little-endian)::
 
     magic      8 bytes   b"KCMIPCF1"
@@ -41,13 +56,18 @@ import json
 import os
 import struct
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from kipy.client import KiCadClient
+from kipy.geometry import Vector2
+from kipy.proto.common.types import KIID
+from kipy.schematic import Schematic
+from kipy.schematic_jobs import BOMFieldSettings
+from kipy.schematic_types import SchematicText
 
 from kicad_minimal_mcp.connection import kicad_client
 from kicad_minimal_mcp.documents import find_footprint_document, find_symbol_document
@@ -60,7 +80,9 @@ from kicad_minimal_mcp.server import (
     get_open_documents,
     get_symbol_items,
     kicad_status,
+    save_footprint_as,
     write_footprint_items,
+    write_schematic_items,
     write_symbol_items,
 )
 from kicad_minimal_mcp.symbol.editor import symbol_editor
@@ -185,8 +207,19 @@ def run_scenario(
     item_ids: list[str],
     items: list[dict[str, Any]],
     save: bool,
+    export_path: str | None,
+    target: str | None,
 ) -> dict[str, Any]:
     """Invoke one MCP tool and return its result."""
+    if scenario in SCHEMATIC_SCENARIOS:
+        return run_schematic_scenario(
+            scenario,
+            lib_id=lib_id,
+            item_ids=item_ids,
+            export_path=export_path,
+        )
+    if scenario == "schematic-write-items":
+        return write_schematic_items(items=items, save=save)
     if scenario == "status":
         return kicad_status()
     if scenario == "open-documents":
@@ -203,6 +236,9 @@ def run_scenario(
         return write_footprint_items(items=items, lib_id=lib_id, save=save)
     if scenario == "delete-footprint-items":
         return delete_footprint_items(item_ids=item_ids, lib_id=lib_id, save=save)
+    if scenario == "save-footprint-as":
+        library, name = parse_save_target(target)
+        return save_footprint_as(library=library, name=name, lib_id=lib_id)
     if scenario == "symbol-items":
         return get_symbol_items(
             lib_id=lib_id,
@@ -218,6 +254,10 @@ def run_scenario(
 
 def _revert(scenario: str, lib_id: str | None) -> None:
     """Discard unsaved recording edits and restore the open document."""
+    if scenario.startswith("schematic"):
+        kicad_client().get_schematic().revert()
+        return
+
     kicad = kicad_client()
     library_id = LibraryId.parse(lib_id) if lib_id is not None else None
 
@@ -229,6 +269,220 @@ def _revert(scenario: str, lib_id: str | None) -> None:
         editor = footprint_editor(kicad, document)
 
     editor.revert()
+
+
+SCHEMATIC_SCENARIOS = frozenset(
+    {
+        "schematic-items",
+        "schematic-items-by-id",
+        "schematic-lines",
+        "schematic-text",
+        "schematic-labels",
+        "schematic-symbols",
+        "schematic-sheet-symbols",
+        "schematic-hierarchy",
+        "schematic-export-pdf",
+        "schematic-export-bom",
+        "schematic-create-items",
+        "schematic-update-items",
+        "schematic-delete-items",
+        "schematic-commit-push",
+        "schematic-commit-drop",
+        "schematic-save",
+        "schematic-revert",
+        "schematic-place-symbol",
+    }
+)
+"""Scenarios recorded through kipy rather than through an MCP tool."""
+
+SCHEMATIC_TOOL_SCENARIOS = frozenset({"schematic-write-items"})
+"""Schematic scenarios recorded at the MCP tool boundary."""
+
+
+def parse_save_target(target: str | None) -> tuple[str, str]:
+    """Split the ``--target Library:Name`` of the save-footprint-as scenario."""
+    if target is None:
+        raise ValueError("--target Library:Name is required for save-footprint-as")
+
+    library_id = LibraryId.parse(target)
+    return library_id.library_nickname, library_id.entry_name
+
+
+BOM_PRESET_GROUPED = "Grouped By Value"
+"""KiCad's built-in BOM preset that groups symbols by value."""
+
+FIXTURE_TEXT = "IPC fixture created text"
+"""Value of the note the schematic write scenarios create."""
+
+UPDATED_FIXTURE_TEXT = "IPC fixture updated text"
+"""Value applied to that note when it is updated."""
+
+FIXTURE_POSITION_MM = (60.0, 60.0)
+"""Where the write scenarios place the note, in millimetres."""
+
+UPDATED_POSITION_MM = (62.0, 64.0)
+"""Where the update scenarios move the note to, in millimetres."""
+
+PLACE_POSITION_MM = (50.0, 50.0)
+"""Where schematic-place-symbol drops the library symbol, in millimetres."""
+
+FIXTURE_COMMIT_MESSAGE = "IPC fixture commit"
+"""Undo-history message attached to a pushed schematic commit."""
+
+
+def _fixture_text() -> SchematicText:
+    """Return the note used as the subject of the schematic write scenarios."""
+    text = SchematicText()
+    text.value = FIXTURE_TEXT
+    text.position = Vector2.from_xy_mm(*FIXTURE_POSITION_MM)
+    text.text.attributes.size = Vector2.from_xy_mm(1.5, 1.5)
+    return text
+
+
+def _fixture_text_by_id(schematic: Schematic, item_ids: list[str]) -> SchematicText:
+    """Return the single text item named by ``item_ids``."""
+    if not item_ids:
+        raise ValueError(
+            "this scenario requires the --item-id of an existing text item"
+        )
+
+    items = schematic.get_items_by_id([KIID(value=item_id) for item_id in item_ids])
+    if len(items) != 1 or not isinstance(items[0], SchematicText):
+        raise ValueError("--item-id must name exactly one existing text item")
+
+    return items[0]
+
+
+def _describe_items(items: Iterable[Any]) -> dict[str, Any]:
+    """Summarise the items returned by a schematic read call."""
+    described = list(items)
+    return {
+        "item_count": len(described),
+        "item_types": sorted({type(item).__name__ for item in described}),
+        "item_ids": [item.id.value for item in described],
+    }
+
+
+def run_schematic_scenario(
+    scenario: str,
+    *,
+    lib_id: str | None,
+    item_ids: list[str],
+    export_path: str | None,
+) -> dict[str, Any]:
+    """Invoke a schematic call through kipy and return a summary of the result.
+
+    These scenarios exist because the MCP server has no schematic tools yet.
+    They record the open-document lookup that finds the schematic, followed by
+    the read, write, or export command, so the fixtures can be replayed against
+    the schematic tools once those tools exist.
+
+    The write scenarios share one note item: ``schematic-create-items`` makes
+    it, ``schematic-update-items``, ``schematic-commit-push`` and
+    ``schematic-delete-items`` take its ID from ``--item-id``, and reverting the
+    document afterwards discards all of them.
+    """
+    kicad = kicad_client()
+    schematic = kicad.get_schematic()
+
+    if scenario == "schematic-items":
+        return _describe_items(schematic.get_items())
+    if scenario == "schematic-items-by-id":
+        if not item_ids:
+            raise ValueError("schematic-items-by-id requires at least one --item-id")
+        return _describe_items(
+            schematic.get_items_by_id([KIID(value=item_id) for item_id in item_ids])
+        )
+    if scenario == "schematic-lines":
+        return _describe_items(schematic.get_lines())
+    if scenario == "schematic-text":
+        return _describe_items(schematic.get_text())
+    if scenario == "schematic-labels":
+        return _describe_items(schematic.get_labels())
+    if scenario == "schematic-symbols":
+        return _describe_items(schematic.get_symbols())
+    if scenario == "schematic-sheet-symbols":
+        return _describe_items(schematic.get_sheet_symbols())
+    if scenario == "schematic-hierarchy":
+        hierarchy = schematic.get_hierarchy()
+        return {
+            "root": hierarchy.root.name,
+            "sheets": [
+                {"name": sheet.name, "page_number": sheet.page_number}
+                for sheet in hierarchy
+            ],
+        }
+
+    if scenario == "schematic-create-items":
+        commit = schematic.begin_commit()
+        schematic.create_items(_fixture_text())
+        schematic.push_commit(commit)
+        return _describe_items(schematic.get_text())
+    if scenario == "schematic-update-items":
+        text = _fixture_text_by_id(schematic, item_ids)
+        text.value = UPDATED_FIXTURE_TEXT
+        text.position = Vector2.from_xy_mm(*UPDATED_POSITION_MM)
+        commit = schematic.begin_commit()
+        schematic.update_items(text)
+        schematic.push_commit(commit)
+        return _describe_items(schematic.get_text())
+    if scenario == "schematic-delete-items":
+        if not item_ids:
+            raise ValueError("schematic-delete-items requires at least one --item-id")
+        commit = schematic.begin_commit()
+        schematic.remove_items_by_id([KIID(value=item_id) for item_id in item_ids])
+        schematic.push_commit(commit)
+        # A delete reports the whole document afterwards, because the caller
+        # cannot know the deleted items' types without reading them first.
+        return _describe_items(schematic.get_items())
+    if scenario == "schematic-commit-push":
+        text = _fixture_text_by_id(schematic, item_ids)
+        commit = schematic.begin_commit()
+        text.value = UPDATED_FIXTURE_TEXT
+        schematic.update_items(text)
+        text.position = Vector2.from_xy_mm(*UPDATED_POSITION_MM)
+        schematic.update_items(text)
+        schematic.push_commit(commit, message=FIXTURE_COMMIT_MESSAGE)
+        return _describe_items(schematic.get_text())
+    if scenario == "schematic-commit-drop":
+        commit = schematic.begin_commit()
+        schematic.create_items(_fixture_text())
+        schematic.drop_commit(commit)
+        return _describe_items(schematic.get_text())
+    if scenario == "schematic-save":
+        schematic.save()
+        return {"saved": True}
+    if scenario == "schematic-revert":
+        schematic.revert()
+        return {"reverted": True}
+    if scenario == "schematic-place-symbol":
+        if lib_id is None:
+            raise ValueError("schematic-place-symbol requires --lib-id")
+        symbol = schematic.place_symbol_from_library(
+            lib_id,
+            Vector2.from_xy_mm(*PLACE_POSITION_MM),
+        )
+        return {
+            "reference": symbol.reference,
+            "value": symbol.value,
+            "item_id": symbol.id.value,
+        }
+
+    if export_path is None:
+        raise ValueError(f"{scenario} requires --export-path")
+
+    if scenario == "schematic-export-pdf":
+        job = schematic.export_pdf(export_path)
+    else:
+        field_settings = BOMFieldSettings()
+        field_settings.preset_name = BOM_PRESET_GROUPED
+        job = schematic.export_bom(export_path, field_settings=field_settings)
+
+    return {
+        "status": job.status,
+        "output_paths": job.output_paths,
+        "message": job.message,
+    }
 
 
 def _candidate_sockets() -> list[Path]:
@@ -312,9 +566,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "footprint-items-by-id",
             "write-footprint-items",
             "delete-footprint-items",
+            "save-footprint-as",
             "symbol-items",
             "write-symbol-items",
             "delete-symbol-items",
+            *sorted(SCHEMATIC_SCENARIOS | SCHEMATIC_TOOL_SCENARIOS),
         ),
     )
     parser.add_argument("output", type=Path)
@@ -330,8 +586,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--lib-id",
         default=None,
-        help="footprint or symbol library ID for the item scenarios"
-        " (default: the open one)",
+        help="footprint or symbol library ID for the item scenarios, or the"
+        " symbol to place for schematic-place-symbol (default: the open one)",
     )
     parser.add_argument(
         "--item-type",
@@ -350,10 +606,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="JSON file containing item specifications for write-footprint-items",
     )
     parser.add_argument(
+        "--target",
+        default=None,
+        help="destination Library:Name for the save-footprint-as scenario",
+    )
+    parser.add_argument(
         "--no-save",
         action="store_false",
         dest="save",
         help="leave the edited footprint unsaved",
+    )
+    parser.add_argument(
+        "--export-path",
+        default=None,
+        help="output path for the schematic-export-* scenarios, as seen by KiCad",
     )
     parser.add_argument(
         "--revert",
@@ -398,6 +664,8 @@ def record_scenario(
     item_ids: list[str],
     items: list[dict[str, Any]],
     save: bool,
+    export_path: str | None,
+    target: str | None,
 ) -> tuple[list[Exchange], dict[str, Any]]:
     """Invoke one MCP tool and capture the IPC exchanges it produces."""
     with record_exchanges() as exchanges:
@@ -409,6 +677,8 @@ def record_scenario(
             item_ids=item_ids,
             items=items,
             save=save,
+            export_path=export_path,
+            target=target,
         )
 
     return list(exchanges), result
@@ -425,6 +695,8 @@ def main(
     item_ids: list[str],
     items_file: Path | None,
     save: bool,
+    export_path: str | None,
+    target: str | None,
     revert: bool,
     force: bool,
     print_result: bool,
@@ -454,6 +726,8 @@ def main(
             item_ids=item_ids,
             items=items,
             save=save,
+            export_path=export_path,
+            target=target,
         )
     finally:
         if revert:
@@ -493,6 +767,8 @@ if __name__ == "__main__":
             item_ids=arguments.item_id,
             items_file=arguments.items_file,
             save=arguments.save,
+            export_path=arguments.export_path,
+            target=arguments.target,
             revert=arguments.revert,
             force=arguments.force,
             print_result=arguments.print_result,

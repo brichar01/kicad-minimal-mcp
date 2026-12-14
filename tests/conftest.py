@@ -80,13 +80,16 @@ def mcp_integration(
 @pytest.fixture
 def mcp_no_kicad(
     tmp_path: Path,
-) -> Callable[[], AbstractAsyncContextManager[McpServerHarness]]:
+) -> Callable[..., AbstractAsyncContextManager[McpServerHarness]]:
     """Connect an MCP client to a server with no KiCad IPC socket available."""
 
     @asynccontextmanager
-    async def connect() -> AsyncIterator[McpServerHarness]:
+    async def connect(
+        *,
+        env: dict[str, str] | None = None,
+    ) -> AsyncIterator[McpServerHarness]:
         socket_url = f"ipc://{tmp_path / 'missing' / 'api.sock'}"
-        async with mcp_server_without_kicad(socket_url) as harness:
+        async with mcp_server_without_kicad(socket_url, env=env) as harness:
             yield harness
 
     return connect

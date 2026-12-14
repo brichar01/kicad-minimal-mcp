@@ -16,6 +16,7 @@ from kipy.board_types import (
 )
 from kipy.geometry import Vector2
 from kipy.proto.board.board_types_pb2 import BoardLayer
+from kipy.proto.common.types.base_types_pb2 import GraphicFillType
 from kipy.proto.common.types.enums_pb2 import StrokeLineStyle
 
 from kicad_minimal_mcp.enums import enum_converter
@@ -89,6 +90,7 @@ class GraphicSpec(GraphicAppearance):
             shape=_parse_shape(values, name),
             stroke=optional(values, "stroke", StrokeSpec.parse, name),
             filled=optional(values, "filled", boolean, name),
+            fill=optional(values, "fill", enum_converter(GraphicFillType), name),
             id=optional(values, "id", text, name),
         )
 
@@ -141,6 +143,7 @@ def graphic_base_to_dict(item: BoardShape) -> Payload:
             "style": StrokeLineStyle.Name(attributes.stroke.style),
         },
         "filled": attributes.fill.filled,
+        "fill": GraphicFillType.Name(attributes.fill.fill_type),
     }
 
 

@@ -46,6 +46,14 @@ So the MCP can own the **edit → save** workflow for existing footprints. The
 **create blank footprint / create library / register library** steps remain
 manual.
 
+The MCP bridges three of those gaps with targeted file writes rather than an
+IPC workaround: `create_library_symbol` appends a symbol entry to a
+`.kicad_sym`, `write_footprint_models` replaces a library footprint's
+`(model ...)` blocks, and `write_footprint_settings` replaces the top-level
+`(attr ...)` and `(solder_mask_margin ...)` forms. Their payloads mirror the
+KiCad message they stand in for, and each edits only its own blocks. The rest
+of this document describes the IPC surface they supplement.
+
 ## Implemented API surface in current 11.0 source
 
 ### Connection and execution modes
@@ -271,8 +279,8 @@ footprint creation, library creation, and library-table mutation.
 | Open a footprint by raw file path | No | Register the library and open by `LIB_ID`. |
 | Serialize the open footprint to `.kicad_mod` text | No clean API | Save via API, or export manually. |
 | Parse/paste `.kicad_mod` text into the editor | `ParseAndCreateItemsFromString` is a stub | Use normal GUI paste/import. |
-| Edit footprint-level attributes | No child-item update path | GUI footprint properties dialog. |
-| Edit classic 3D model list | No obvious update path | GUI footprint properties dialog. |
+| Edit footprint-level attributes | No child-item update path | MCP `write_footprint_settings`, which edits the `.kicad_mod` file. |
+| Edit classic 3D model list | No obvious update path | MCP `write_footprint_models`, which edits the `.kicad_mod` file. |
 | Edit net ties / jumper settings | No obvious update path | GUI footprint properties dialog. |
 | Delete mandatory fields | Blocked by `IDS_IMMUTABLE` | Not normally desirable. |
 
@@ -329,6 +337,13 @@ These tools are implementable with the current 11.0 source:
 | `get_symbol_items` (implemented) | `get_items([KOT_LIB_SYMBOL])` on the open symbol document |
 | `write_symbol_items` (implemented) | `BeginCommit`, `CreateItems`/`UpdateItems`, `DeleteItems`, `EndCommit`, `SaveDocument` |
 | `delete_symbol_items` (implemented) | `BeginCommit`, `DeleteItems`, `EndCommit`, `SaveDocument` |
+| `get_schematic_items` (implemented) | `get_items` / `get_items_by_id` on the open schematic document |
+| `get_schematic_hierarchy` (implemented) | `GetSchematicHierarchy` |
+| `write_schematic_items` (implemented) | `get_items_by_id`, `BeginCommit`, `CreateItems`/`UpdateItems`, `EndCommit` (or `CMA_DROP` for a dry run) |
+| `delete_schematic_items` (implemented) | `BeginCommit`, `DeleteItems`, `EndCommit` |
+| `save_schematic` / `revert_schematic` (implemented) | `SaveDocument`, `RevertDocument` |
+| `place_schematic_symbol` (implemented) | `PlaceSymbolFromLibrary` |
+| `export_schematic_pdf` / `export_schematic_bom` (implemented) | `RunSchematicJobExportPdf`, `RunSchematicJobExportBOM` |
 
 These must **not** be offered as API tools because the API does not implement
 them. The MCP should return an explicit “manual step required” message instead:

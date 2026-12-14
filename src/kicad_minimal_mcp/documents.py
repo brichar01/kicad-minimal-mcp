@@ -124,3 +124,22 @@ def find_symbol_document(kicad: KiCad, lib_id: LibraryId | None) -> DocumentSpec
     return _find_library_document(
         kicad, DocumentType.DOCTYPE_SYMBOL, lib_id, noun="symbol"
     )
+
+
+def find_schematic_document(
+    kicad: KiCad, lib_id: LibraryId | None = None
+) -> DocumentSpecifier:
+    """Find the open schematic document, ignoring the sheet KiCad displays.
+
+    KiCad reports the sheet the schematic editor currently shows in the document
+    specifier. The returned copy clears it, so item queries cover every sheet in
+    the project; a caller that wants one sheet constructs that sheet path itself.
+    """
+    documents = kicad.get_open_documents(DocumentType.DOCTYPE_SCHEMATIC)
+    if not documents:
+        raise ValueError("no schematic is open in the schematic editor")
+
+    document = documents[0]
+    document.ClearField("sheet_path")
+
+    return document
